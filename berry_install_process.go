@@ -1,11 +1,15 @@
 package yarninstall
 
 import (
-	"bufio"
+	"crypto/sha256"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
+
+	"go.yaml.in/yaml/v3"
 
 	"github.com/paketo-buildpacks/packit/v2/fs"
 	"github.com/paketo-buildpacks/packit/v2/pexec"
@@ -49,31 +53,62 @@ func yarnPathFromRC(workingDir string) (string, error) {
 	}
 	defer func() { _ = f.Close() }()
 
-	scanner := bufio.NewScanner(f)
-	for scanner.Scan() {
-		line := scanner.Text()
-		if strings.HasPrefix(line, "yarnPath:") {
-			value := strings.TrimSpace(strings.TrimPrefix(line, "yarnPath:"))
-			value = strings.Trim(value, `"'`)
-			if value == "" {
-				return "", nil
-			}
-			if filepath.IsAbs(value) {
-				return value, nil
-			}
-			return filepath.Join(workingDir, value), nil
-		}
+	var config struct {
+		YarnPath string `yaml:"yarnPath"`
 	}
-	if err := scanner.Err(); err != nil {
+	if err := yaml.NewDecoder(f).Decode(&config); err != nil && err != io.EOF {
 		return "", fmt.Errorf("failed to read .yarnrc.yml: %w", err)
 	}
-	return "", nil
+	if config.YarnPath == "" || filepath.IsAbs(config.YarnPath) {
+		return config.YarnPath, nil
+	}
+	return filepath.Join(workingDir, config.YarnPath), nil
 }
 
 func (ip BerryInstallProcess) ShouldRun(workingDir string, metadata map[string]interface{}) (run bool, sha string, err error) {
-	return shouldRun(workingDir, metadata, ip.summer, ip.logger, func() ([]byte, error) {
-		return []byte(os.Getenv("NODE_ENV")), nil
-	}, []string{".yarnrc.yml", ".pnp.cjs", "pnp.loader.mjs"})
+	optionalFiles := []string{".yarnrc.yml", ".pnp.cjs", "pnp.loader.mjs"}
+	configContent := func() ([]byte, error) {
+		// Berry configuration can also be overridden through environment variables.
+		// Include non-credential values in the cache input without persisting secrets.
+		secretMarkers := []string{"AUTH", "TOKEN", "PASSWORD", "SECRET", "CREDENTIAL", "USERNAME", "API_KEY"}
+		var config []string
+		for _, value := range os.Environ() {
+			name, _, ok := strings.Cut(value, "=")
+			upperName := strings.ToUpper(name)
+			isPackageManagerConfig := strings.HasPrefix(name, "YARN_") || strings.HasPrefix(upperName, "NPM_CONFIG_")
+			isSecret := false
+			for _, marker := range secretMarkers {
+				if strings.Contains(upperName, marker) {
+					isSecret = true
+					break
+				}
+			}
+			if ok && isPackageManagerConfig && !isSecret {
+				config = append(config, value)
+			}
+		}
+		sort.Strings(config)
+		config = append(config, "NODE_ENV="+os.Getenv("NODE_ENV"))
+		digest := sha256.Sum256([]byte(strings.Join(config, "\n")))
+		return []byte(fmt.Sprintf("%x", digest)), nil
+	}
+
+	_, err = os.Stat(filepath.Join(workingDir, "yarn.lock"))
+	if os.IsNotExist(err) {
+		return shouldRun(workingDir, metadata, ip.summer, ip.logger, configContent, optionalFiles)
+	} else if err != nil {
+		return true, "", fmt.Errorf("unable to read yarn.lock file: %w", err)
+	}
+
+	yarnPath, err := yarnPathFromRC(workingDir)
+	if err != nil {
+		return true, "", fmt.Errorf("failed to read yarnPath from .yarnrc.yml: %w", err)
+	}
+	if yarnPath != "" {
+		optionalFiles = append(optionalFiles, yarnPath)
+	}
+
+	return shouldRun(workingDir, metadata, ip.summer, ip.logger, configContent, optionalFiles)
 }
 
 func (ip BerryInstallProcess) SetupModules(workingDir, currentModulesLayerPath, nextModulesLayerPath string) (string, error) {

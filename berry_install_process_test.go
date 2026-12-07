@@ -76,6 +76,78 @@ func testBerryInstallProcess(t *testing.T, context spec.G, it spec.S) {
 			})
 		})
 
+		context("when a yarnPath binary is configured", func() {
+			it.Before(func() {
+				Expect(os.WriteFile(filepath.Join(workingDir, "yarn.lock"), []byte(""), os.ModePerm)).To(Succeed())
+				Expect(os.MkdirAll(filepath.Join(workingDir, ".yarn", "releases"), os.ModePerm)).To(Succeed())
+				Expect(os.WriteFile(filepath.Join(workingDir, ".yarn", "releases", "yarn.cjs"), []byte("binary"), os.ModePerm)).To(Succeed())
+				Expect(os.WriteFile(filepath.Join(workingDir, ".yarnrc.yml"), []byte("yarnPath: .yarn/releases/yarn.cjs # pinned\n"), os.ModePerm)).To(Succeed())
+				summer.SumCall.Stub = func(...string) (string, error) { return "new-sha", nil }
+			})
+
+			it("includes the resolved binary in the cache checksum", func() {
+				_, _, err := installProcess.ShouldRun(workingDir, map[string]interface{}{})
+				Expect(err).NotTo(HaveOccurred())
+				Expect(summer.SumCall.Receives.Paths).To(ContainElement(filepath.Join(workingDir, ".yarn", "releases", "yarn.cjs")))
+			})
+		})
+
+		context("when Yarn configuration is overridden through the environment", func() {
+			var previousEnv map[string]struct {
+				value   string
+				present bool
+			}
+
+			it.Before(func() {
+				Expect(os.WriteFile(filepath.Join(workingDir, "yarn.lock"), []byte(""), os.ModePerm)).To(Succeed())
+				previousEnv = make(map[string]struct {
+					value   string
+					present bool
+				})
+				for name, value := range map[string]string{
+					"YARN_ENABLE_SCRIPTS": "false",
+					"YARN_NPM_AUTH_TOKEN": "token-one",
+					"NPM_CONFIG_REGISTRY": "https://example.invalid",
+				} {
+					previous, present := os.LookupEnv(name)
+					previousEnv[name] = struct {
+						value   string
+						present bool
+					}{previous, present}
+					Expect(os.Setenv(name, value)).To(Succeed())
+				}
+				summer.SumCall.Stub = func(paths ...string) (string, error) {
+					config, err := os.ReadFile(paths[2])
+					Expect(err).NotTo(HaveOccurred())
+					return string(config), nil
+				}
+			})
+			it.After(func() {
+				for name, value := range previousEnv {
+					if value.present {
+						Expect(os.Setenv(name, value.value)).To(Succeed())
+					} else {
+						Expect(os.Unsetenv(name)).To(Succeed())
+					}
+				}
+			})
+
+			it("changes the cache fingerprint when an override changes", func() {
+				_, firstSHA, err := installProcess.ShouldRun(workingDir, map[string]interface{}{})
+				Expect(err).NotTo(HaveOccurred())
+
+				Expect(os.Setenv("YARN_ENABLE_SCRIPTS", "true")).To(Succeed())
+				_, secondSHA, err := installProcess.ShouldRun(workingDir, map[string]interface{}{})
+				Expect(err).NotTo(HaveOccurred())
+				Expect(secondSHA).NotTo(Equal(firstSHA))
+
+				Expect(os.Setenv("YARN_NPM_AUTH_TOKEN", "token-two")).To(Succeed())
+				_, rotatedSecretSHA, err := installProcess.ShouldRun(workingDir, map[string]interface{}{})
+				Expect(err).NotTo(HaveOccurred())
+				Expect(rotatedSecretSHA).To(Equal(secondSHA))
+			})
+		})
+
 		context("when yarn.lock exists and sha matches", func() {
 			it.Before(func() {
 				Expect(os.WriteFile(filepath.Join(workingDir, "yarn.lock"), []byte(""), os.ModePerm)).To(Succeed())
@@ -335,7 +407,7 @@ func testBerryInstallProcess(t *testing.T, context spec.G, it spec.S) {
 				)).To(Succeed())
 				Expect(os.WriteFile(
 					filepath.Join(workingDir, ".yarnrc.yml"),
-					[]byte("yarnPath: .yarn/releases/yarn-4.12.0.cjs\nnodeLinker: node-modules\n"),
+					[]byte("yarnPath: .yarn/releases/yarn-4.12.0.cjs # pinned\nnodeLinker: node-modules\n"),
 					os.ModePerm,
 				)).To(Succeed())
 

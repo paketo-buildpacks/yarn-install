@@ -85,6 +85,11 @@ Berry version.
 If no `yarnPath` is declared, the buildpack-delivered Berry binary (on `$PATH`
 as `yarn`) is used.
 
+Berry apps must use the `node-modules` linker to expose dependencies through the
+`node_modules` layer provided by this buildpack. Set `nodeLinker: node-modules`
+in `.yarnrc.yml` or set `YARN_NODE_LINKER=node-modules` at build time. Berry's
+default Plug'n'Play linker is not supported by this buildpack.
+
 ## Run Tests
 
 To run all unit tests, run:

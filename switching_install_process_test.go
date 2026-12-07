@@ -119,6 +119,7 @@ func testSwitchingInstallProcess(t *testing.T, context spec.G, it spec.S) {
 		packageManager string
 	}{
 		{description: "yarn@2.x (berry threshold)", packageManager: "yarn@2.0.0"},
+		{description: "Yarn 2 prerelease", packageManager: "yarn@2.0.0-rc.1"},
 		{description: "yarn@10.x (double-digit major)", packageManager: "yarn@10.0.0"},
 		{description: "Corepack build metadata", packageManager: "yarn@4.14.1+sha512.abcdef"},
 	} {

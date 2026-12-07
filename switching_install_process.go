@@ -34,7 +34,7 @@ func isBerryApp(workingDir string) bool {
 		return false
 	}
 
-	return yarnVersion.GreaterThanEqual(semver.MustParse("2"))
+	return yarnVersion.Major() >= 2
 }
 
 // SwitchingInstallProcess selects between a classic and a berry install process

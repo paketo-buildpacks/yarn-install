@@ -81,6 +81,9 @@ func shouldRun(workingDir string, metadata map[string]interface{}, summer Summer
 		if closeErr := file.Close(); closeErr != nil && err == nil {
 			err = fmt.Errorf("failed to close temp file: %w", closeErr)
 		}
+		if removeErr := os.Remove(file.Name()); removeErr != nil && err == nil {
+			err = fmt.Errorf("failed to remove temp file: %w", removeErr)
+		}
 	}()
 
 	if _, writeErr := file.Write(content); writeErr != nil {
@@ -93,7 +96,10 @@ func shouldRun(workingDir string, metadata map[string]interface{}, summer Summer
 		file.Name(),
 	}
 	for _, optional := range optionalFiles {
-		p := filepath.Join(workingDir, optional)
+		p := optional
+		if !filepath.IsAbs(p) {
+			p = filepath.Join(workingDir, p)
+		}
 		if _, statErr := os.Stat(p); statErr == nil {
 			pathsToSum = append(pathsToSum, p)
 		}
