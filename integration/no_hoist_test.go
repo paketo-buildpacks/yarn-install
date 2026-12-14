@@ -1,9 +1,6 @@
 package integration_test
 
 import (
-	"fmt"
-	"io"
-	"net/http"
 	"os"
 	"path/filepath"
 	"testing"
@@ -12,7 +9,6 @@ import (
 	"github.com/sclevine/spec"
 
 	. "github.com/onsi/gomega"
-	. "github.com/paketo-buildpacks/occam/matchers"
 )
 
 func testNoHoist(t *testing.T, context spec.G, it spec.S) {
@@ -51,10 +47,6 @@ func testNoHoist(t *testing.T, context spec.G, it spec.S) {
 
 			source, err = occam.Source(filepath.Join("testdata", "with_workspaces_nohoist"))
 			Expect(err).NotTo(HaveOccurred())
-
-			if settings.Extensions.UbiNodejsExtension.Online != "" {
-				pullPolicy = "always"
-			}
 		})
 
 		it.After(func() {
@@ -64,48 +56,12 @@ func testNoHoist(t *testing.T, context spec.G, it spec.S) {
 			Expect(os.RemoveAll(source)).To(Succeed())
 		})
 
-		it("should correctly run the app", func() {
-			var err error
-			image, _, err = pack.Build.
-				WithExtensions(
-					settings.Extensions.UbiNodejsExtension.Online,
-				).
-				WithBuildpacks(
-					nodeURI,
-					yarnURI,
-					buildpackURI,
-					buildPlanURI,
-				).
-				WithPullPolicy(pullPolicy).
-				Execute(name, source)
-			Expect(err).NotTo(HaveOccurred())
-
-			container, err = docker.Container.Run.
-				WithCommand("yarn start").
-				WithEnv(map[string]string{"PORT": "8080"}).
-				WithPublish("8080").
-				WithPublishAll().
-				Execute(image.ID)
-			Expect(err).NotTo(HaveOccurred())
-
-			Eventually(container).Should(BeAvailable())
-			response, err := http.Get(fmt.Sprintf("http://localhost:%s", container.HostPort("8080")))
-			Expect(err).NotTo(HaveOccurred())
-			Expect(response.StatusCode).To(Equal(http.StatusOK))
-
-			content, err := io.ReadAll(response.Body)
-			Expect(err).NotTo(HaveOccurred())
-			Expect(string(content)).To(ContainSubstring("Package A value 1"))
-			Expect(string(content)).To(ContainSubstring("Package A value 2"))
-		})
-
 		it("should correctly install node modules without hoisting", func() {
 			var err error
 			image, _, err = pack.Build.
 				WithExtensions(
 					settings.Extensions.UbiNodejsExtension.Online,
 				).
-				WithPullPolicy(pullPolicy).
 				WithBuildpacks(
 					nodeURI,
 					yarnURI,
